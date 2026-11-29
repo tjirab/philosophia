@@ -146,4 +146,25 @@ describe('GraphLayersMenu logic & Discipline-Branch filtering', () => {
     expect(menuCode).toContain('focusedConceptTitle');
     expect(menuCode).toContain('Spotlight active:');
   });
+
+  it('exposes Constellation Clustering modes (Domain, Region, Time, K-Means++) without raw emojis', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const menuCode = fs.readFileSync(
+      path.resolve(__dirname, '../src/components/graph/GraphLayersMenu.tsx'),
+      'utf-8'
+    );
+
+    expect(menuCode).toContain('Constellation Clustering');
+    expect(menuCode).toContain("id: 'chronological'");
+    expect(menuCode).toContain("id: 'domain'");
+    expect(menuCode).toContain("id: 'region'");
+    expect(menuCode).toContain("id: 'time'");
+    expect(menuCode).toContain("id: 'kmeans'");
+    expect(menuCode).toContain('Separate Bridges Island');
+    expect(menuCode).toContain('Canonical Eras');
+    expect(menuCode).toContain('K-Means Waves');
+    expect(menuCode).toContain('Feature Dimensions');
+    expect(menuCode).toContain('Territories (');
+  });
 });

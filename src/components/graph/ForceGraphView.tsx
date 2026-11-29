@@ -4,7 +4,19 @@ import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react'
 import dynamic from 'next/dynamic';
 import { forceCollide, forceManyBody, forceLink, forceX, forceY } from 'd3-force';
 import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
-import { VisualNode, VisualLink, Branch, DomainId, Era, ExplorationState, ScoringMethodology, getEdgeTypeConfig } from '../../lib/types';
+import {
+  VisualNode,
+  VisualLink,
+  Branch,
+  DomainId,
+  Era,
+  ExplorationState,
+  ScoringMethodology,
+  ClusteringConfig,
+  DEFAULT_CLUSTERING_CONFIG,
+  ClusterComputationResult,
+  getEdgeTypeConfig,
+} from '../../lib/types';
 import { useTheme } from '../../lib/theme-context';
 import { HoverNodeCard } from './HoverNodeCard';
 import { GraphLayersMenu } from './GraphLayersMenu';
@@ -12,6 +24,8 @@ import { EpochNavigator } from '../timeline/EpochNavigator';
 import { ExplorationHud } from '../exploration/ExplorationHud';
 import { useClickOutside } from '../../lib/hooks/useClickOutside';
 import { drawCartographicGrid, GridBounds } from '../../lib/graph/grid-renderer';
+import { drawClusterTerritories } from '../../lib/graph/cluster-renderer';
+import { computeClustersForGraph } from '../../lib/graph/clustering-engine';
 import { drawExplorationAtmosphere, drawCartographicBeacon, drawAmbientParchmentMist } from '../../lib/graph/fog-renderer';
 import { getAssetUrl } from '../../lib/assets';
 import {
@@ -79,6 +93,8 @@ interface ForceGraphViewProps {
   onSelectExplorationFilter?: (filter: ExplorationState | 'all') => void;
   methodology?: ScoringMethodology;
   onSelectMethodology?: (methodology: ScoringMethodology) => void;
+  clusteringConfig?: ClusteringConfig;
+  onChangeClusteringConfig?: (config: ClusteringConfig) => void;
 }
 
 function escapeHtml(str: string): string {
@@ -119,6 +135,8 @@ export function ForceGraphView({
   onSelectExplorationFilter,
   methodology = 'canonical',
   onSelectMethodology,
+  clusteringConfig: propClusteringConfig,
+  onChangeClusteringConfig,
 }: ForceGraphViewProps) {
   const fgRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +145,8 @@ export function ForceGraphView({
   const [hoveredNode, setHoveredNode] = useState<VisualNode | null>(null);
   const [hoverPosition, setHoverPosition] = useState<{ x: number; y: number } | null>(null);
   const [spacingMultiplier, setSpacingMultiplier] = useState<number>(1.9); // 1.9x generous balanced default to ensure zero overlap
+  const [internalClusteringConfig, setInternalClusteringConfig] = useState<ClusteringConfig>(DEFAULT_CLUSTERING_CONFIG);
+  const [focusedClusterId, setFocusedClusterId] = useState<string | null>(null);
   const [portraitsLoadedVersion, setPortraitsLoadedVersion] = useState<number>(0);
   const portraitFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevSpacingMultiplierRef = useRef<number>(1.9);
@@ -134,6 +154,16 @@ export function ForceGraphView({
   const hasConfiguredForcesRef = useRef<boolean>(false);
   const viewportBoundsRef = useRef<GridBounds | null>(null);
   const hoveredNodeIdRef = useRef<string | null>(null);
+
+  const clusteringConfig = propClusteringConfig ?? internalClusteringConfig;
+  const handleClusteringChange = onChangeClusteringConfig ?? setInternalClusteringConfig;
+
+  const clusterResult = useMemo(
+    () => computeClustersForGraph(nodes, links, clusteringConfig, eras, spacingMultiplier),
+    [nodes, links, clusteringConfig, eras, spacingMultiplier]
+  );
+  const clusterResultRef = useRef<ClusterComputationResult>(clusterResult);
+  clusterResultRef.current = clusterResult;
 
   const prefersReducedMotion = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -279,57 +309,101 @@ export function ForceGraphView({
     };
   }, [nodes, notifyLoaded]);
 
-  // Configure D3 anti-collision forces and generous repulsion to prevent node overlap
-  const applyForces = React.useCallback((fg: any, multiplier: number) => {
-    if (!fg) return;
+  // Configure D3 anti-collision forces, island clustering attractors, and generous repulsion
+  const applyForces = React.useCallback(
+    (fg: any, multiplier: number, activeClusters: ClusterComputationResult) => {
+      if (!fg) return;
 
-    // 1. Remove default center force so it doesn't drag nodes into central clump
-    fg.d3Force('center', null);
+      // 1. Remove default center force so it doesn't drag nodes into central clump
+      fg.d3Force('center', null);
 
-    // 2. Anti-collision barrier: collision radius calculated with node radius + label padding
-    const collisionRadius = (node: any) => {
-      const size = getNodeRadius(node.val, node.importanceScore);
-      const isAnchor = (node.importanceScore && node.importanceScore >= 90) || false;
-      const basePadding = isAnchor ? 52 : 44;
-      return size + basePadding * multiplier;
-    };
+      // 2. Anti-collision barrier: collision radius calculated with node radius + label padding
+      const collisionRadius = (node: any) => {
+        const size = getNodeRadius(node.val, node.importanceScore);
+        const isAnchor = (node.importanceScore && node.importanceScore >= 90) || false;
+        const basePadding = isAnchor ? 52 : 44;
+        return size + basePadding * multiplier;
+      };
 
-    fg.d3Force('collide', forceCollide().radius(collisionRadius).iterations(2));
+      fg.d3Force('collide', forceCollide().radius(collisionRadius).iterations(2));
 
-    // 3. Generous repulsion charge
-    fg.d3Force(
-      'charge',
-      forceManyBody()
-        .strength(-750 * multiplier)
-        .distanceMax(2600 * multiplier)
-    );
+      // 3. Generous repulsion charge
+      fg.d3Force(
+        'charge',
+        forceManyBody()
+          .strength(-750 * multiplier)
+          .distanceMax(2600 * multiplier)
+      );
 
-    // 4. Link distance
-    const linkForce = fg.d3Force('link');
-    if (linkForce) {
-      linkForce.distance(135 * multiplier);
-    }
+      const isClustered =
+        activeClusters.mode !== 'chronological' && activeClusters.clusters.length > 0;
 
-    // 5. Gentle chronological guidance along X (strength 0.05 rather than rigid 0.15)
-    const minYear = -650;
-    const totalSpan = 2020 - minYear;
-    fg.d3Force(
-      'x',
-      forceX((node: any) => {
-        const year = typeof node.year === 'number' ? node.year : 1500;
-        const norm = Math.max(0, Math.min(1, (year - minYear) / totalSpan));
-        return (norm - 0.5) * 3400;
-      }).strength(0.05)
-    );
+      // 4. Link distance & inter-cluster tension
+      const linkForce = fg.d3Force('link');
+      if (linkForce) {
+        linkForce.distance(135 * multiplier);
+        if (typeof linkForce.strength === 'function') {
+          if (isClustered) {
+            linkForce.strength((link: any) => {
+              const sId = typeof link.source === 'object' ? link.source.id : link.source;
+              const tId = typeof link.target === 'object' ? link.target.id : link.target;
+              const cS = activeClusters.nodeToClusterId.get(sId);
+              const cT = activeClusters.nodeToClusterId.get(tId);
+              return cS && cS === cT ? 0.35 : 0.035;
+            });
+          } else {
+            // Default D3 inverse-degree link strength
+            linkForce.strength((link: any) => {
+              const sDeg = Math.max(1, link.source?.index !== undefined ? 4 : 4);
+              return 1 / sDeg;
+            });
+          }
+        }
+      }
 
-    // 6. Gentle vertical centering allowing full 2D expansion
-    fg.d3Force('y', forceY(0).strength(0.015));
+      if (isClustered) {
+        // 5a. Pull each node smoothly toward its assigned territory centroid
+        fg.d3Force(
+          'x',
+          forceX((node: any) => {
+            const cId = activeClusters.nodeToClusterId.get(node.id);
+            const cluster = cId ? activeClusters.clusterById.get(cId) : undefined;
+            return cluster ? cluster.centroid.x : 0;
+          }).strength((node: any) => (node.type === 'concept' ? 0.18 : 0.24))
+        );
 
-    // Reheat simulation so D3 physics actively positions nodes into new spread
-    fg.d3ReheatSimulation();
-  }, []);
+        fg.d3Force(
+          'y',
+          forceY((node: any) => {
+            const cId = activeClusters.nodeToClusterId.get(node.id);
+            const cluster = cId ? activeClusters.clusterById.get(cId) : undefined;
+            return cluster ? cluster.centroid.y : 0;
+          }).strength((node: any) => (node.type === 'concept' ? 0.18 : 0.24))
+        );
+      } else {
+        // 5b. Gentle chronological guidance along X (strength 0.05 rather than rigid 0.15)
+        const minYear = -650;
+        const totalSpan = 2020 - minYear;
+        fg.d3Force(
+          'x',
+          forceX((node: any) => {
+            const year = typeof node.year === 'number' ? node.year : 1500;
+            const norm = Math.max(0, Math.min(1, (year - minYear) / totalSpan));
+            return (norm - 0.5) * 3400;
+          }).strength(0.05)
+        );
 
-  // Ensure forces are applied on mount and whenever graphData or spacingMultiplier changes
+        // 6. Gentle vertical centering allowing full 2D expansion
+        fg.d3Force('y', forceY(0).strength(0.015));
+      }
+
+      // Reheat simulation so D3 physics actively positions nodes into new spread
+      fg.d3ReheatSimulation();
+    },
+    []
+  );
+
+  // Ensure forces are applied on mount and whenever graphData, spacingMultiplier, or clustering changes
   useEffect(() => {
     let animId: number;
     let cancelled = false;
@@ -348,7 +422,7 @@ export function ForceGraphView({
           });
         }
         prevSpacingMultiplierRef.current = spacingMultiplier;
-        applyForces(fgRef.current, spacingMultiplier);
+        applyForces(fgRef.current, spacingMultiplier, clusterResult);
       } else {
         animId = requestAnimationFrame(configureForces);
       }
@@ -359,7 +433,24 @@ export function ForceGraphView({
       cancelled = true;
       cancelAnimationFrame(animId);
     };
-  }, [graphData, spacingMultiplier, applyForces]);
+  }, [graphData, spacingMultiplier, clusterResult, applyForces]);
+
+  // Fit viewport gracefully when switching clustering modes or k
+  const clusteringSignature = `${clusteringConfig.mode}:${clusteringConfig.k}:${clusteringConfig.kmeansDimensions.join(',')}:${clusteringConfig.separateBridges}:${clusteringConfig.timeGrouping}`;
+  const prevClusteringSignatureRef = useRef<string>(clusteringSignature);
+  useEffect(() => {
+    if (prevClusteringSignatureRef.current === clusteringSignature) return;
+    prevClusteringSignatureRef.current = clusteringSignature;
+    setFocusedClusterId(null);
+    if (selectedNodeId || selectedEdgeId) return;
+
+    const timer = setTimeout(() => {
+      if (fgRef.current) {
+        fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 700, 110);
+      }
+    }, 520);
+    return () => clearTimeout(timer);
+  }, [clusteringSignature, prefersReducedMotion, selectedNodeId, selectedEdgeId]);
 
   // Initial camera fit once nodes settle into their spacious layout
   useEffect(() => {
@@ -749,7 +840,7 @@ export function ForceGraphView({
     (ctx: CanvasRenderingContext2D, globalScale: number) => {
       if (!hasConfiguredForcesRef.current && fgRef.current) {
         hasConfiguredForcesRef.current = true;
-        applyForces(fgRef.current, spacingMultiplier);
+        applyForces(fgRef.current, spacingMultiplier, clusterResultRef.current);
       }
       const live = fgRef.current?.graphData?.()?.nodes;
       if (live) {
@@ -761,6 +852,17 @@ export function ForceGraphView({
         }
       }
       viewportBoundsRef.current = drawCartographicGrid(ctx, globalScale, isLight);
+
+      if (clusterResultRef.current.mode !== 'chronological') {
+        drawClusterTerritories(ctx, {
+          nodes: live || graphData.nodes,
+          clusterResult: clusterResultRef.current,
+          globalScale,
+          isLight,
+          viewportBounds: viewportBoundsRef.current,
+          focusedClusterId,
+        });
+      }
 
       if (isExplorationActive) {
         drawExplorationAtmosphere(ctx, {
@@ -774,7 +876,7 @@ export function ForceGraphView({
         });
       }
     },
-    [applyForces, isLight, spacingMultiplier, isExplorationActive, graphData.nodes, hoveredNode]
+    [applyForces, isLight, spacingMultiplier, isExplorationActive, graphData.nodes, hoveredNode, focusedClusterId]
   );
 
   const renderForegroundAtmosphere = React.useCallback(
@@ -876,7 +978,7 @@ export function ForceGraphView({
   const handleEngineTick = useCallback(() => {
     if (!hasConfiguredForcesRef.current && fgRef.current) {
       hasConfiguredForcesRef.current = true;
-      applyForces(fgRef.current, spacingMultiplier);
+      applyForces(fgRef.current, spacingMultiplier, clusterResultRef.current);
     }
     const live = fgRef.current?.graphData?.()?.nodes;
     if (live) {
@@ -888,6 +990,50 @@ export function ForceGraphView({
       }
     }
   }, [applyForces, spacingMultiplier]);
+
+  const handleFocusCluster = useCallback(
+    (clusterId: string) => {
+      setFocusedClusterId(clusterId);
+      const cluster = clusterResultRef.current.clusterById.get(clusterId);
+      if (!cluster || !fgRef.current) return;
+
+      const liveNodes = fgRef.current.graphData?.()?.nodes || graphData.nodes;
+      const memberSet = new Set(cluster.nodeIds);
+      const memberCoords = liveNodes
+        .filter((n: any) => memberSet.has(n.id) && typeof n.x === 'number' && typeof n.y === 'number')
+        .map((n: any) => ({ x: n.x as number, y: n.y as number }));
+
+      if (memberCoords.length === 0) {
+        fgRef.current.centerAt(cluster.centroid.x, cluster.centroid.y, prefersReducedMotion ? 0 : 700);
+        fgRef.current.zoom(0.9, prefersReducedMotion ? 0 : 700);
+        return;
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of memberCoords) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const spanX = Math.max(240, maxX - minX + 260);
+      const spanY = Math.max(240, maxY - minY + 260);
+      const scaleX = dimensions.width / spanX;
+      const scaleY = dimensions.height / spanY;
+      const targetZoom = Math.max(0.25, Math.min(1.6, Math.min(scaleX, scaleY) * 0.88));
+      const duration = prefersReducedMotion ? 0 : 700;
+
+      fgRef.current.centerAt(cx, cy, duration);
+      fgRef.current.zoom(targetZoom, duration);
+    },
+    [graphData.nodes, dimensions.width, dimensions.height, prefersReducedMotion]
+  );
 
   const getLinkLabelHtml = useCallback(
     (link: any) => {
@@ -1120,6 +1266,11 @@ export function ForceGraphView({
           onSetSpacingMultiplier={setSpacingMultiplier}
           isConceptSpotlighted={Boolean(focusedConceptNode)}
           focusedConceptTitle={focusedConceptNode?.name}
+          clusteringConfig={clusteringConfig}
+          onChangeClusteringConfig={handleClusteringChange}
+          clusters={clusterResult.clusters}
+          focusedClusterId={focusedClusterId}
+          onFocusCluster={handleFocusCluster}
         />
 
         {/* Cartography of Thought: Fog of War & Methodology Lens */}

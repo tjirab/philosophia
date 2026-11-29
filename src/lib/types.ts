@@ -330,6 +330,67 @@ export type CulturalSphere =
   | 'latin-american'
   | 'indigenous';
 
+export interface CulturalSphereMeta {
+  id: CulturalSphere;
+  label: string;
+  shortLabel: string;
+  color: string;
+  colorDark: string;
+}
+
+export const CULTURAL_SPHERE_METAS: CulturalSphereMeta[] = [
+  { id: 'western', label: 'Western Tradition', shortLabel: 'Western', color: '#2563eb', colorDark: '#60a5fa' },
+  { id: 'east-asian', label: 'East Asian Tradition', shortLabel: 'East Asian', color: '#0d9488', colorDark: '#2dd4bf' },
+  { id: 'south-asian', label: 'South Asian Tradition', shortLabel: 'South Asian', color: '#d97706', colorDark: '#fbbf24' },
+  { id: 'mena', label: 'MENA & Islamic World', shortLabel: 'MENA', color: '#059669', colorDark: '#34d399' },
+  { id: 'african', label: 'African & Africana', shortLabel: 'African', color: '#16a34a', colorDark: '#4ade80' },
+  { id: 'latin-american', label: 'Latin American', shortLabel: 'Latin Am.', color: '#ea580c', colorDark: '#fb923c' },
+  { id: 'indigenous', label: 'Indigenous & First Nations', shortLabel: 'Indigenous', color: '#b45309', colorDark: '#f59e0b' },
+];
+
+export type ClusteringMode = 'chronological' | 'domain' | 'region' | 'time' | 'kmeans';
+export type KMeansDimension = 'domain' | 'region' | 'time' | 'network';
+export type TimeGroupingMode = 'eras' | 'kmeans';
+
+export interface ClusteringConfig {
+  mode: ClusteringMode;
+  k: number; // 2..12
+  kmeansDimensions: KMeansDimension[];
+  separateBridges: boolean;
+  timeGrouping: TimeGroupingMode;
+}
+
+export const DEFAULT_CLUSTERING_CONFIG: ClusteringConfig = {
+  mode: 'chronological',
+  k: 5,
+  kmeansDimensions: ['domain', 'region', 'time'],
+  separateBridges: true,
+  timeGrouping: 'eras',
+};
+
+export interface ClusterDescriptor {
+  id: string;
+  label: string;
+  subtitle?: string;
+  color: string;
+  colorDark: string;
+  centroid: { x: number; y: number };
+  nodeIds: string[];
+  count: number;
+  philosopherCount: number;
+  conceptCount: number;
+  yearRange?: [number, number];
+  dominantDomain?: DomainId;
+  dominantSphere?: CulturalSphere;
+}
+
+export interface ClusterComputationResult {
+  mode: ClusteringMode;
+  clusters: ClusterDescriptor[];
+  nodeToClusterId: Map<string, string>;
+  clusterById: Map<string, ClusterDescriptor>;
+}
+
 export interface Philosopher {
   id: string;
   name: string;
@@ -415,7 +476,10 @@ export interface VisualNode {
   summary: string;
   imageUrl?: string;
   domains?: DomainId[];
+  primaryDomain?: DomainId;
+  culturalSphere?: CulturalSphere;
   isInterdisciplinary?: boolean;
+  clusterId?: string;
   exploration?: ExplorationMeta;
   methodology?: ScoringMethodology;
   scoreBreakdown?: NodeScoreBreakdown;
