@@ -49,6 +49,7 @@ Controls that slice or filter the visible graph on the canvas:
      * Disciplinary Domain focus (`All Disciplines`, `Philosophy`, `Psychology`, `Sociology`, `Bridges`).
      * Landmark Concepts toggle (Show/hide diamond concept nodes).
      * Philosophical Branch focus dynamically tailored to the active discipline (Epistemology, Metaphysics, Ethics, Mind, Logic, etc.).
+     * Constellation Clustering & K-Means++ (`Timeline`, `Domain`, `Region`, `Time` Eras/Waves, and configurable `K-Means++` over `Domain`, `Region`, `Time`, `Network` with `k = 2..12` and territory jump chips).
      * Graph density / spread multiplier (Compact 1.4x, Balanced 1.9x, Spacious 2.4x).
   3. **`ExplorationHud`**: Progressive disclosure popover for:
      * Cartography relief map (Terra Incognita / Fog of War toggle).

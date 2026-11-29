@@ -19,7 +19,16 @@ import {
   media,
   getVisualGraph,
 } from '../lib/graph/graph-service';
-import { Branch, EraId, DomainId, ExplorationState, ScoringMethodology, getDomainForBranch } from '../lib/types';
+import {
+  Branch,
+  EraId,
+  DomainId,
+  ExplorationState,
+  ScoringMethodology,
+  ClusteringConfig,
+  DEFAULT_CLUSTERING_CONFIG,
+  getDomainForBranch,
+} from '../lib/types';
 import { ForceGraphView } from '../components/graph/ForceGraphView';
 import { DossierDrawer } from '../components/drawer/DossierDrawer';
 import { EdgeDossierDrawer } from '../components/drawer/EdgeDossierDrawer';
@@ -53,6 +62,7 @@ function HomePageContent() {
   const [isExplorationMode, setIsExplorationMode] = useState<boolean>(false);
   const [explorationFilter, setExplorationFilter] = useState<ExplorationState | 'all'>('all');
   const [methodology, setMethodology] = useState<ScoringMethodology>('canonical');
+  const [clusteringConfig, setClusteringConfig] = useState<ClusteringConfig>(DEFAULT_CLUSTERING_CONFIG);
   const [highlightedPathNodes, setHighlightedPathNodes] = useState<string[]>([]);
 
   // Modals state
@@ -396,6 +406,8 @@ function HomePageContent() {
           onSelectExplorationFilter={setExplorationFilter}
           methodology={methodology}
           onSelectMethodology={setMethodology}
+          clusteringConfig={clusteringConfig}
+          onChangeClusteringConfig={setClusteringConfig}
         />
       </main>
 
@@ -465,6 +477,7 @@ function HomePageContent() {
         {selectedNodeId ? `Selected ${selectedNodeId} dossier open` : 'Constellation view active'}
         {selectedEraId !== 'all' ? `, filtered to era ${selectedEraId}` : ''}
         {selectedDomain !== 'all' ? `, domain ${selectedDomain}` : ''}
+        {clusteringConfig.mode !== 'chronological' ? `, clustered by ${clusteringConfig.mode}` : ''}
       </div>
     </div>
   );
